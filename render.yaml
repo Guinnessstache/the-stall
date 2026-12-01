@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: the-stall
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: DATABASE_URL
+        sync: false   # paste your Neon connection string in the Render dashboard
+      - key: ADMIN_TOKEN
+        generateValue: true

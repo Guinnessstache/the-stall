@@ -1,0 +1,177 @@
+// The Stall — shared virtual bathroom stall: draw on the wall, vote, and leave notes in the thread.
+const express = require('express');
+const { Pool } = require('pg');
+const path = require('path');
+
+const PORT = process.env.PORT || 3000;
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL || 'postgres://localhost/stall',
+  ssl: process.env.DATABASE_URL && !/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL)
+    ? { rejectUnauthorized: false } : false,
+});
+
+// ---- Wall rules (tweak here) ----
+const WALL_W = 1000, WALL_H = 1400;
+const BASE_LIFE_H = 24;        // every drawing lives 24h by default
+const HOURS_PER_VOTE = 6;      // each net upvote adds 6h, each downvote removes 6h
+const MAX_BONUS_H = 24 * 7;    // votes can add at most 7 days
+const MIN_LIFE_H = 1;          // heavily downvoted drawings still last 1h (or get reported)
+const REPORTS_TO_HIDE = 3;
+const MAX_POINTS = 6000, MAX_STROKES = 300;
+const TAGS_PER_HOUR = 6, POSTS_PER_MIN = 5;
+
+const LIFE_SQL = `(t.created_at + make_interval(hours => greatest(${MIN_LIFE_H}, ${BASE_LIFE_H} + least(${MAX_BONUS_H}, t.score * ${HOURS_PER_VOTE}))))`;
+
+async function migrate() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS tags (
+      id SERIAL PRIMARY KEY, device TEXT NOT NULL, nick TEXT NOT NULL,
+      strokes JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      score INT NOT NULL DEFAULT 0, reports INT NOT NULL DEFAULT 0, hidden BOOLEAN NOT NULL DEFAULT false);
+    CREATE TABLE IF NOT EXISTS votes (
+      tag_id INT REFERENCES tags(id) ON DELETE CASCADE, device TEXT NOT NULL, value SMALLINT NOT NULL,
+      PRIMARY KEY (tag_id, device));
+    CREATE TABLE IF NOT EXISTS reports (
+      kind TEXT NOT NULL, item_id INT NOT NULL, device TEXT NOT NULL, PRIMARY KEY (kind, item_id, device));
+    CREATE TABLE IF NOT EXISTS posts (
+      id SERIAL PRIMARY KEY, device TEXT NOT NULL, nick TEXT NOT NULL, body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(), reports INT NOT NULL DEFAULT 0, hidden BOOLEAN NOT NULL DEFAULT false);
+    CREATE TABLE IF NOT EXISTS visits (
+      device TEXT PRIMARY KEY, last_seen TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS tags_created ON tags(created_at);
+    CREATE INDEX IF NOT EXISTS posts_created ON posts(created_at);
+  `);
+}
+
+const app = express();
+app.use(express.json({ limit: '300kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+// Anonymous identity: random device id kept in the browser + a nickname.
+function who(req, res) {
+  const device = String(req.get('x-device') || '');
+  let nick = String(req.get('x-nick') || '');
+  try { nick = decodeURIComponent(nick); } catch { nick = ''; }
+  nick = nick.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 20) || 'Anonymous';
+  if (!/^[a-zA-Z0-9-]{16,64}$/.test(device)) { res.status(400).json({ error: 'missing device id' }); return null; }
+  return { device, nick };
+}
+const wrap = fn => (req, res) => fn(req, res).catch(e => { console.error(e); res.status(500).json({ error: 'server error' }); });
+
+function cleanStrokes(strokes) {
+  if (!Array.isArray(strokes) || !strokes.length || strokes.length > MAX_STROKES) return null;
+  let total = 0; const out = [];
+  for (const s of strokes) {
+    if (!s || !/^#[0-9a-fA-F]{6}$/.test(s.c) || !Array.isArray(s.p) || s.p.length < 2 || s.p.length % 2) return null;
+    const w = Math.max(2, Math.min(40, Math.round(+s.w || 6)));
+    const p = s.p.map((v, i) => Math.max(0, Math.min(i % 2 ? WALL_H : WALL_W, Math.round(+v || 0))));
+    total += p.length / 2; if (total > MAX_POINTS) return null;
+    out.push({ c: s.c.toLowerCase(), w, p });
+  }
+  return out;
+}
+
+// ---- Wall ----
+// Full load: GET /api/wall. Incremental: GET /api/wall?since=<lastId> returns only new drawings
+// plus the score/expiry of every live drawing, so votes and fades stay in sync cheaply.
+app.get('/api/wall', wrap(async (req, res) => {
+  const since = parseInt(req.query.since) || 0;
+  const device = String(req.get('x-device') || '');
+  const { rows } = await pool.query(`
+    SELECT t.id, t.nick, t.score, t.created_at, ${LIFE_SQL} AS expires_at,
+           CASE WHEN t.id > $1 THEN t.strokes END AS strokes,
+           (SELECT value FROM votes v WHERE v.tag_id = t.id AND v.device = $2) AS my_vote,
+           t.device = $2 AS mine
+    FROM tags t WHERE NOT t.hidden AND ${LIFE_SQL} > now()
+    ORDER BY t.created_at ASC LIMIT 1000`, [since, device]);
+  res.json({ now: new Date(), wall: { w: WALL_W, h: WALL_H }, tags: rows });
+}));
+
+app.post('/api/tags', wrap(async (req, res) => {
+  const u = who(req, res); if (!u) return;
+  const strokes = cleanStrokes(req.body && req.body.strokes);
+  if (!strokes) return res.status(400).json({ error: 'drawing is empty or too big' });
+  const { rows: [{ n }] } = await pool.query(
+    `SELECT count(*)::int n FROM tags WHERE device=$1 AND created_at > now() - interval '1 hour'`, [u.device]);
+  if (n >= TAGS_PER_HOUR) return res.status(429).json({ error: `Out of ink — max ${TAGS_PER_HOUR} drawings per hour` });
+  const { rows: [t] } = await pool.query(
+    `INSERT INTO tags (device, nick, strokes) VALUES ($1,$2,$3) RETURNING id`, [u.device, u.nick, JSON.stringify(strokes)]);
+  res.json({ id: t.id });
+}));
+
+app.post('/api/tags/:id/vote', wrap(async (req, res) => {
+  const u = who(req, res); if (!u) return;
+  const id = parseInt(req.params.id); const value = Math.sign(parseInt(req.body.value) || 0);
+  const { rows: [tag] } = await pool.query(`SELECT device FROM tags WHERE id=$1`, [id]);
+  if (!tag) return res.status(404).json({ error: 'gone' });
+  if (tag.device === u.device) return res.status(400).json({ error: "Can't vote on your own drawing" });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (value === 0) await client.query(`DELETE FROM votes WHERE tag_id=$1 AND device=$2`, [id, u.device]);
+    else await client.query(`INSERT INTO votes (tag_id, device, value) VALUES ($1,$2,$3)
+      ON CONFLICT (tag_id, device) DO UPDATE SET value=EXCLUDED.value`, [id, u.device, value]);
+    const { rows: [s] } = await client.query(
+      `UPDATE tags SET score = (SELECT coalesce(sum(value),0) FROM votes WHERE tag_id=$1) WHERE id=$1 RETURNING score`, [id]);
+    await client.query('COMMIT');
+    res.json({ score: s.score });
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+}));
+
+// ---- Thread ----
+app.get('/api/posts', wrap(async (req, res) => {
+  const since = parseInt(req.query.since) || 0;
+  const { rows } = await pool.query(
+    `SELECT id, nick, body, created_at FROM posts WHERE NOT hidden AND id > $1 ORDER BY id DESC LIMIT 100`, [since]);
+  res.json(rows.reverse());
+}));
+
+app.post('/api/posts', wrap(async (req, res) => {
+  const u = who(req, res); if (!u) return;
+  const body = String((req.body && req.body.body) || '').trim().slice(0, 500);
+  if (!body) return res.status(400).json({ error: 'empty' });
+  const { rows: [{ n }] } = await pool.query(
+    `SELECT count(*)::int n FROM posts WHERE device=$1 AND created_at > now() - interval '1 minute'`, [u.device]);
+  if (n >= POSTS_PER_MIN) return res.status(429).json({ error: 'Slow down' });
+  const { rows: [p] } = await pool.query(
+    `INSERT INTO posts (device, nick, body) VALUES ($1,$2,$3) RETURNING id`, [u.device, u.nick, body]);
+  res.json({ id: p.id });
+}));
+
+// ---- Reports (3 reports from different devices hides an item) ----
+app.post('/api/report/:kind/:id', wrap(async (req, res) => {
+  const u = who(req, res); if (!u) return;
+  const kind = req.params.kind === 'post' ? 'post' : 'tag'; const id = parseInt(req.params.id);
+  const table = kind === 'post' ? 'posts' : 'tags';
+  const r = await pool.query(`INSERT INTO reports VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [kind, id, u.device]);
+  if (r.rowCount) await pool.query(
+    `UPDATE ${table} SET reports = reports + 1, hidden = (reports + 1 >= ${REPORTS_TO_HIDE}) WHERE id=$1`, [id]);
+  res.json({ ok: true });
+}));
+
+// ---- Who's on the stall ----
+app.post('/api/checkin', wrap(async (req, res) => {
+  const u = who(req, res); if (!u) return;
+  await pool.query(`INSERT INTO visits (device) VALUES ($1) ON CONFLICT (device) DO UPDATE SET last_seen=now()`, [u.device]);
+  const { rows: [s] } = await pool.query(`SELECT
+      count(*) FILTER (WHERE last_seen > now() - interval '5 minutes')::int AS now,
+      count(*) FILTER (WHERE last_seen > now() - interval '24 hours')::int AS today FROM visits`);
+  res.json(s);
+}));
+
+// ---- Admin: wipe everything a device posted ----
+app.delete('/api/admin/device/:device', wrap(async (req, res) => {
+  if (!ADMIN_TOKEN || req.get('x-admin') !== ADMIN_TOKEN) return res.status(403).json({ error: 'no' });
+  const a = await pool.query(`UPDATE tags SET hidden=true WHERE device=$1`, [req.params.device]);
+  const b = await pool.query(`UPDATE posts SET hidden=true WHERE device=$1`, [req.params.device]);
+  res.json({ tags: a.rowCount, posts: b.rowCount });
+}));
+app.get('/api/admin/tag/:id', wrap(async (req, res) => {
+  if (!ADMIN_TOKEN || req.get('x-admin') !== ADMIN_TOKEN) return res.status(403).json({ error: 'no' });
+  const { rows: [t] } = await pool.query(`SELECT id, device, nick, created_at, score, reports, hidden FROM tags WHERE id=$1`, [req.params.id]);
+  res.json(t || null);
+}));
+
+migrate().then(() => app.listen(PORT, () => console.log(`The Stall on :${PORT}`)))
+  .catch(e => { console.error('DB init failed', e); process.exit(1); });

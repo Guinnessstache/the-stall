@@ -1,0 +1,48 @@
+# The Stall
+
+A shared virtual bathroom stall, inspired by the old iPoo iPhone app. Everyone draws on one stall wall, votes on what stays, and posts in an ongoing thread. The header shows how many people are in the stall right now and how many visited today.
+
+Node + Express + Postgres, with a plain HTML/JS front end that installs to the home screen as a web app (PWA). It has no build step and uses no WebSockets; the page refreshes from the server every 5 seconds.
+
+## How the wall works
+
+- You draw on the door, then press **Post**. Everything you drew becomes one *drawing*, signed with your nickname.
+- Newer drawings are painted **on top of** older ones, so the wall slowly gets covered over.
+- Each drawing lives **24 hours** by default. Every net 👍 adds **6 hours** (up to 7 extra days), and every 👎 takes 6 hours off (it still lasts at least 1 hour).
+- A drawing fades out over its last 6 hours, then disappears.
+- The beige swatch is **stall paint**, for covering up things you don't like.
+- In **Vote** mode, tap a drawing to see who drew it, how old it is, its votes and how long it has left.
+
+You can change all of these numbers at the top of `server.js` (`BASE_LIFE_H`, `HOURS_PER_VOTE`, `MAX_BONUS_H`, …).
+
+## Moderation
+
+- Each device can post up to 6 drawings per hour and 5 thread messages per minute. Drawings are size-capped.
+- Anything reported by 3 different devices is hidden automatically.
+- Admin, which needs the `ADMIN_TOKEN` env var:
+  - `GET /api/admin/tag/:id` shows which device posted a drawing
+  - `DELETE /api/admin/device/:deviceId` hides everything that device ever posted
+
+  Send the token in an `x-admin: <token>` header.
+
+## Run locally
+
+```bash
+npm install
+DATABASE_URL=postgres://user:pass@localhost/stall ADMIN_TOKEN=changeme npm start
+# open http://localhost:3000
+```
+The tables are created automatically on first start.
+
+## Deploy (Render + Neon)
+
+1. Create a Neon database and copy its connection string.
+2. Push this folder to GitHub, then create a Render **Blueprint** from it (it uses `render.yaml`). You can also make a plain Web Service with build `npm install` and start `npm start`.
+3. Set `DATABASE_URL` to the Neon string. Render generates `ADMIN_TOKEN` for you.
+4. On your phone, open the site and choose **Add to Home Screen**.
+
+## Not in this version (possible next steps)
+
+- Location-based local stalls with a nearby head count (rounded to a ~5 km grid)
+- Push notifications for thread replies
+- An admin page instead of curl
