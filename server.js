@@ -5,11 +5,12 @@ const path = require('path');
 
 const PORT = process.env.PORT || 3000;
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || 'postgres://localhost/stall',
-  ssl: process.env.DATABASE_URL && !/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL)
-    ? { rejectUnauthorized: false } : false,
-});
+// SSL only for external hosts (e.g. *.render.com, Neon). Render's internal URL host has no dots and no SSL.
+const DB_URL = process.env.DATABASE_URL || 'postgres://localhost/stall';
+let dbHost = ''; try { dbHost = new URL(DB_URL).hostname; } catch {}
+const useSsl = process.env.PGSSL === 'off' ? false
+  : process.env.PGSSL === 'on' || (dbHost.includes('.') && !/^(localhost|127\.0\.0\.1)$/.test(dbHost));
+const pool = new Pool({ connectionString: DB_URL, ssl: useSsl ? { rejectUnauthorized: false } : false });
 
 // ---- Wall rules (tweak here) ----
 const WALL_W = 1000, WALL_H = 1400;
