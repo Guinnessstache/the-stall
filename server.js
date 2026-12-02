@@ -44,6 +44,10 @@ async function migrate() {
       id SERIAL PRIMARY KEY, device TEXT NOT NULL, nick TEXT NOT NULL,
       lat DOUBLE PRECISION NOT NULL, lng DOUBLE PRECISION NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
     CREATE INDEX IF NOT EXISTS drops_latlng ON drops(lat, lng);
+    CREATE TABLE IF NOT EXISTS scores (
+      device TEXT PRIMARY KEY, nick TEXT NOT NULL, best INT NOT NULL, runs INT NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS scores_best ON scores(best DESC);
     CREATE INDEX IF NOT EXISTS tags_created ON tags(created_at);
     CREATE INDEX IF NOT EXISTS posts_created ON posts(created_at);
   `);
@@ -176,6 +180,28 @@ app.post('/api/drops', wrap(async (req, res) => {
   res.json(d);
 }));
 
+// ---- Poop Run high scores (one best score per device) ----
+const MAX_POINTS_PER_SEC = 30;   // the game tops out around 22/s, so this rejects obviously faked scores
+async function leaderboard(device) {
+  const { rows: top } = await pool.query(`SELECT nick, best, device = $1 AS mine FROM scores
+    ORDER BY best DESC, updated_at ASC LIMIT 10`, [device]);
+  const { rows: [me] } = await pool.query(`SELECT best, (SELECT count(*)::int + 1 FROM scores s2 WHERE s2.best > s.best) AS rank
+    FROM scores s WHERE device = $1`, [device]);
+  return { top, me: me || null };
+}
+app.get('/api/scores', wrap(async (req, res) => res.json(await leaderboard(String(req.get('x-device') || '')))));
+app.post('/api/scores', wrap(async (req, res) => {
+  const u = who(req, res); if (!u) return;
+  const score = Math.floor(+req.body.score), ms = Math.floor(+req.body.ms);
+  if (!(score >= 0 && ms > 0 && ms < 3 * 3600e3 && score <= ms / 1000 * MAX_POINTS_PER_SEC + 10))
+    return res.status(400).json({ error: 'That score looks fishy' });
+  await pool.query(`INSERT INTO scores (device, nick, best, runs) VALUES ($1,$2,$3,1)
+    ON CONFLICT (device) DO UPDATE SET nick = EXCLUDED.nick, runs = scores.runs + 1,
+      best = greatest(scores.best, EXCLUDED.best),
+      updated_at = CASE WHEN EXCLUDED.best > scores.best THEN now() ELSE scores.updated_at END`, [u.device, u.nick, score]);
+  res.json(await leaderboard(u.device));
+}));
+
 // ---- Reports (3 reports from different devices hides an item) ----
 app.post('/api/report/:kind/:id', wrap(async (req, res) => {
   const u = who(req, res); if (!u) return;
@@ -203,7 +229,8 @@ app.delete('/api/admin/device/:device', wrap(async (req, res) => {
   const a = await pool.query(`UPDATE tags SET hidden=true WHERE device=$1`, [req.params.device]);
   const b = await pool.query(`UPDATE posts SET hidden=true WHERE device=$1`, [req.params.device]);
   const c = await pool.query(`DELETE FROM drops WHERE device=$1`, [req.params.device]);
-  res.json({ tags: a.rowCount, posts: b.rowCount, drops: c.rowCount });
+  const d = await pool.query(`DELETE FROM scores WHERE device=$1`, [req.params.device]);
+  res.json({ tags: a.rowCount, posts: b.rowCount, drops: c.rowCount, scores: d.rowCount });
 }));
 app.get('/api/admin/tag/:id', wrap(async (req, res) => {
   if (!ADMIN_TOKEN || req.get('x-admin') !== ADMIN_TOKEN) return res.status(403).json({ error: 'no' });

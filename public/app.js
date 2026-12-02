@@ -30,7 +30,9 @@ const ago = ms => ms < 60e3 ? 'just now' : ms < 3600e3 ? Math.round(ms / 60e3) +
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button, section').forEach(e => e.classList.remove('active'));
   b.classList.add('active'); $('#' + b.dataset.tab).classList.add('active');
-  if (b.dataset.tab === 'stallTab') resize(); else if (b.dataset.tab === 'mapTab') openMap(); else scrollThread();
+  if (window.PoopRun) b.dataset.tab === 'gameTab' ? PoopRun.open() : PoopRun.pause();
+  if (b.dataset.tab === 'stallTab') resize(); else if (b.dataset.tab === 'mapTab') openMap();
+  else if (b.dataset.tab === 'threadTab') scrollThread();
 });
 
 // ---- wall canvas ----

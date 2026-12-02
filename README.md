@@ -22,13 +22,20 @@ You can change all of these numbers at the top of `server.js` (`BASE_LIFE_H`, `H
 - Each device can drop once every 10 minutes. The map loads only pins in the area you're viewing. Your own pins show slightly bigger.
 - Map tiles come from © OpenStreetMap, and Leaflet is bundled in `public/vendor/`.
 
+## Poop Run (Game tab)
+
+- An endless runner like Chrome's offline dino game. Tap, press Space or press ↑ to jump, and hold for a higher jump.
+- Jump over 🧻 and 🪠. After 250 points 🪰 flies show up at head height: stay on the ground to pass under them.
+- The speed ramps from 380 to 950 px/s.
+- Each device keeps its best score on the shared top-10 board, under its nickname. The server rejects any score above 30 points per second of play time (the game's real maximum is about 24/s).
+
 ## Moderation
 
 - Each device can post up to 6 drawings per hour and 5 thread messages per minute. Drawings are size-capped.
 - Anything reported by 3 different devices is hidden automatically.
 - Admin, which needs the `ADMIN_TOKEN` env var:
   - `GET /api/admin/tag/:id` shows which device posted a drawing
-  - `DELETE /api/admin/device/:deviceId` hides everything that device ever posted and deletes its map pins
+  - `DELETE /api/admin/device/:deviceId` hides everything that device ever posted and deletes its map pins and high score
 
   Send the token in an `x-admin: <token>` header.
 
