@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 const W = 1000, H = 1400;               // wall coordinate space (portrait stall door)
 const FADE_MS = 6 * 3600e3;             // drawings fade during their last 6 hours
 const PAINT = '#cfc6ad';                // stall paint color — draw with it to paint over things
-const COLORS = ['#1a1a1a', '#c0392b', '#1e5bb8', '#1f8a3b', '#8e44ad', PAINT];
+const COLORS = ['#1a1a1a', '#6b3e1d', '#c0392b', '#1e5bb8', '#1f8a3b', '#8e44ad', PAINT];
 const SIZES = [5, 12, 26];
 
 // ---- identity ----
