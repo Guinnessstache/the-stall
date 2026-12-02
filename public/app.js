@@ -284,6 +284,32 @@ async function checkin() {
   document.querySelector('.lamp').classList.toggle('on', s.now > 1);
 }
 
+// ---- account settings ----
+const sheet = $('#sheetBg');
+$('#gear').onclick = () => { $('#nameInput').value = nick || ''; sheet.classList.add('open'); };
+$('#closeSheet').onclick = () => sheet.classList.remove('open');
+sheet.onclick = e => { if (e.target === sheet) sheet.classList.remove('open'); };
+$('#saveName').onclick = async () => {
+  const n = $('#nameInput').value.trim().slice(0, 20);
+  if (!n) return toast('Pick a name');
+  const prev = nick; nick = n;
+  try {
+    await api('POST', '/api/me/name');
+    localStorage.setItem('stall.nick', nick); sheet.classList.remove('open'); hint(`You're now ${nick}`);
+    $('#thread').innerHTML = ''; lastPost = 0;
+    await Promise.all([loadWall(), loadPosts()]);
+  } catch (e) { nick = prev; toast(e.message); }
+};
+$('#wipe').onclick = async () => {
+  if (!confirm('Delete ALL your drawings, votes, posts, map pins and high score? This cannot be undone.')) return;
+  if (prompt('Type DELETE to confirm') !== 'DELETE') return toast('Cancelled');
+  try {
+    await api('DELETE', '/api/me');
+    Object.keys(localStorage).filter(k => k.startsWith('stall.')).forEach(k => localStorage.removeItem(k));
+    alert('Your data is gone. Starting fresh!'); location.reload();
+  } catch (e) { toast(e.message); }
+};
+
 // ---- boot ----
 resize();
 const safe = f => () => f().catch(() => {});

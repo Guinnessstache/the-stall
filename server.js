@@ -223,6 +223,34 @@ app.post('/api/checkin', wrap(async (req, res) => {
   res.json(s);
 }));
 
+// ---- Your account (a device id kept in the browser) ----
+// Rename everywhere your name appears.
+app.post('/api/me/name', wrap(async (req, res) => {
+  const u = who(req, res); if (!u) return;
+  if (u.nick === 'Anonymous' && !String(req.get('x-nick') || '').trim()) return res.status(400).json({ error: 'Name required' });
+  for (const t of ['tags', 'posts', 'drops', 'scores'])
+    await pool.query(`UPDATE ${t} SET nick=$1 WHERE device=$2`, [u.nick, u.device]);
+  res.json({ nick: u.nick });
+}));
+// Permanently delete everything tied to this device.
+app.delete('/api/me', wrap(async (req, res) => {
+  const u = who(req, res); if (!u) return;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: voted } = await client.query(`DELETE FROM votes WHERE device=$1 RETURNING tag_id`, [u.device]);
+    const ids = [...new Set(voted.map(r => r.tag_id))];
+    if (ids.length) await client.query(`UPDATE tags t SET score = (SELECT coalesce(sum(value),0) FROM votes v WHERE v.tag_id=t.id)
+      WHERE id = ANY($1)`, [ids]);
+    const n = {};
+    for (const t of ['tags', 'posts', 'drops', 'scores', 'visits', 'reports'])
+      n[t] = (await client.query(`DELETE FROM ${t} WHERE device=$1`, [u.device])).rowCount;
+    n.votes = voted.length;
+    await client.query('COMMIT');
+    res.json({ deleted: n });
+  } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+}));
+
 // ---- Admin: wipe everything a device posted ----
 app.delete('/api/admin/device/:device', wrap(async (req, res) => {
   if (!ADMIN_TOKEN || req.get('x-admin') !== ADMIN_TOKEN) return res.status(403).json({ error: 'no' });

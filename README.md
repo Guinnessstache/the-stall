@@ -29,6 +29,13 @@ You can change all of these numbers at the top of `server.js` (`BASE_LIFE_H`, `H
 - The speed ramps from 380 to 950 px/s.
 - Each device keeps its best score on the shared top-10 board, under its nickname. The server rejects any score above 30 points per second of play time (the game's real maximum is about 24/s).
 
+## Your account (⚙️)
+
+- An "account" is a random device ID stored in the browser, plus a nickname. There's no email or password.
+- **Change name** updates your name on every drawing, thread post, map pin and leaderboard entry.
+- **Delete my data & start over** (`DELETE /api/me`) permanently deletes the device's drawings, votes, posts, pins, high score, visits and reports. The votes it cast are taken back out of other people's scores. The browser then gets a fresh device ID.
+- Clearing browser storage or switching to a new phone also starts a new account, and the old data stays behind with no way to recover it.
+
 ## Moderation
 
 - Each device can post up to 6 drawings per hour and 5 thread messages per minute. Drawings are size-capped.
