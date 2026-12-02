@@ -9,6 +9,8 @@
 <title>The Stall</title>
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<script src="/vendor/leaflet/leaflet.js"></script>
 <link rel="apple-touch-icon" href="/icon-192.png">
 <style>
   :root { --bg:#2b2f33; --panel:#363b40; --text:#eee; --muted:#9aa3ab; --accent:#e8b04a; }
@@ -53,6 +55,11 @@
   .msg .b { white-space:pre-wrap; word-wrap:break-word; margin-top:2px }
   form#compose { display:flex; gap:8px; padding:8px; background:var(--panel); padding-bottom:calc(8px + env(safe-area-inset-bottom)); }
   form#compose input { flex:1; border-radius:8px; border:0; padding:10px; font-size:16px; background:#24282c; color:var(--text) }
+  #map { flex:1; min-height:0; background:#1f2326; }
+  #mapStat { color:var(--muted); font-size:13px; margin-right:auto; }
+  .poo { font-size:26px; line-height:30px; text-align:center; filter:drop-shadow(0 2px 2px rgba(0,0,0,.5)); }
+  .poo.old { opacity:.45; } .poo.mine { font-size:32px; }
+  .leaflet-popup-content { color:#222; }
   #toast { position:fixed; bottom:90px; left:50%; transform:translateX(-50%); background:#c0392b; color:#fff; padding:8px 14px;
     border-radius:8px; display:none; z-index:9 }
 </style>
@@ -63,7 +70,7 @@
     <h1>🚽 The Stall</h1>
     <div id="occ"><span class="lamp"></span><b id="occNow">–</b> in here now<br><b id="occToday">–</b> visited today</div>
   </header>
-  <nav><button data-tab="stallTab" class="active">Stall wall</button><button data-tab="threadTab">Thread</button></nav>
+  <nav><button data-tab="stallTab" class="active">Stall wall</button><button data-tab="threadTab">Thread</button><button data-tab="mapTab">Map</button></nav>
   <main>
     <section id="stallTab" class="active">
       <div id="wallWrap"><canvas id="wall"></canvas></div>
@@ -87,6 +94,10 @@
         <button class="tb" id="clear">✕</button>
         <button class="tb primary" id="post">Post</button>
       </div>
+    </section>
+    <section id="mapTab">
+      <div id="map"></div>
+      <div class="toolbar"><span id="mapStat">–</span><button class="tb" id="findMe">📍 Me</button><button class="tb primary" id="drop">Drop a 💩</button></div>
     </section>
     <section id="threadTab">
       <div id="thread"></div>

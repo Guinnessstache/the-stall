@@ -40,6 +40,10 @@ async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), reports INT NOT NULL DEFAULT 0, hidden BOOLEAN NOT NULL DEFAULT false);
     CREATE TABLE IF NOT EXISTS visits (
       device TEXT PRIMARY KEY, last_seen TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE TABLE IF NOT EXISTS drops (
+      id SERIAL PRIMARY KEY, device TEXT NOT NULL, nick TEXT NOT NULL,
+      lat DOUBLE PRECISION NOT NULL, lng DOUBLE PRECISION NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS drops_latlng ON drops(lat, lng);
     CREATE INDEX IF NOT EXISTS tags_created ON tags(created_at);
     CREATE INDEX IF NOT EXISTS posts_created ON posts(created_at);
   `);
@@ -140,6 +144,38 @@ app.post('/api/posts', wrap(async (req, res) => {
   res.json({ id: p.id });
 }));
 
+// ---- Poop map ----
+// Exact location is never stored: snap to a ~1 km grid cell, then scatter randomly inside that cell.
+const GRID = 0.01;              // degrees (~1.1 km north-south)
+const DROP_COOLDOWN_MIN = 10;   // pins are permanent, like the original app
+function fuzz(lat, lng) {
+  const cell = v => Math.floor(v / GRID) * GRID;
+  return [cell(lat) + Math.random() * GRID, cell(lng) + Math.random() * GRID];
+}
+// Map view loads only pins inside the visible area (s,w,n,e). Newest first, capped.
+app.get('/api/drops', wrap(async (req, res) => {
+  const s = +req.query.s, w = +req.query.w, n = +req.query.n, e = +req.query.e;
+  const box = [s, w, n, e].every(Number.isFinite);
+  const where = !box ? 'true' : (w <= e ? 'lat BETWEEN $1 AND $3 AND lng BETWEEN $2 AND $4'
+                                        : 'lat BETWEEN $1 AND $3 AND (lng >= $2 OR lng <= $4)');
+  const { rows } = await pool.query(`SELECT id, nick, lat, lng, created_at FROM drops WHERE ${where}
+    ORDER BY id DESC LIMIT 3000`, box ? [s, w, n, e] : []);
+  const { rows: [t] } = await pool.query(`SELECT count(*)::int total FROM drops`);
+  res.json({ total: t.total, drops: rows });
+}));
+app.post('/api/drops', wrap(async (req, res) => {
+  const u = who(req, res); if (!u) return;
+  const lat = +req.body.lat, lng = +req.body.lng;
+  if (!(Math.abs(lat) <= 85 && Math.abs(lng) <= 180)) return res.status(400).json({ error: 'bad location' });
+  const { rows: [{ n }] } = await pool.query(`SELECT count(*)::int n FROM drops WHERE device=$1
+    AND created_at > now() - make_interval(mins => ${DROP_COOLDOWN_MIN})`, [u.device]);
+  if (n) return res.status(429).json({ error: `One drop every ${DROP_COOLDOWN_MIN} minutes, champ` });
+  const [flat, flng] = fuzz(lat, lng);
+  const { rows: [d] } = await pool.query(`INSERT INTO drops (device, nick, lat, lng) VALUES ($1,$2,$3,$4)
+    RETURNING id, nick, lat, lng, created_at`, [u.device, u.nick, flat, flng]);
+  res.json(d);
+}));
+
 // ---- Reports (3 reports from different devices hides an item) ----
 app.post('/api/report/:kind/:id', wrap(async (req, res) => {
   const u = who(req, res); if (!u) return;
@@ -166,7 +202,8 @@ app.delete('/api/admin/device/:device', wrap(async (req, res) => {
   if (!ADMIN_TOKEN || req.get('x-admin') !== ADMIN_TOKEN) return res.status(403).json({ error: 'no' });
   const a = await pool.query(`UPDATE tags SET hidden=true WHERE device=$1`, [req.params.device]);
   const b = await pool.query(`UPDATE posts SET hidden=true WHERE device=$1`, [req.params.device]);
-  res.json({ tags: a.rowCount, posts: b.rowCount });
+  const c = await pool.query(`DELETE FROM drops WHERE device=$1`, [req.params.device]);
+  res.json({ tags: a.rowCount, posts: b.rowCount, drops: c.rowCount });
 }));
 app.get('/api/admin/tag/:id', wrap(async (req, res) => {
   if (!ADMIN_TOKEN || req.get('x-admin') !== ADMIN_TOKEN) return res.status(403).json({ error: 'no' });

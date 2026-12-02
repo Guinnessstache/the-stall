@@ -15,13 +15,20 @@ Node + Express + Postgres, with a plain HTML/JS front end that installs to the h
 
 You can change all of these numbers at the top of `server.js` (`BASE_LIFE_H`, `HOURS_PER_VOTE`, `MAX_BONUS_H`, …).
 
+## Poop map
+
+- The **Map** tab has a **Drop a 💩** button. It asks for your location and leaves a permanent 💩 pin, like the original app.
+- **Exact locations are never stored.** The server rounds each drop to a ~1 km grid square and places the pin at a random spot inside it.
+- Each device can drop once every 10 minutes. The map loads only pins in the area you're viewing. Your own pins show slightly bigger.
+- Map tiles come from © OpenStreetMap, and Leaflet is bundled in `public/vendor/`.
+
 ## Moderation
 
 - Each device can post up to 6 drawings per hour and 5 thread messages per minute. Drawings are size-capped.
 - Anything reported by 3 different devices is hidden automatically.
 - Admin, which needs the `ADMIN_TOKEN` env var:
   - `GET /api/admin/tag/:id` shows which device posted a drawing
-  - `DELETE /api/admin/device/:deviceId` hides everything that device ever posted
+  - `DELETE /api/admin/device/:deviceId` hides everything that device ever posted and deletes its map pins
 
   Send the token in an `x-admin: <token>` header.
 
@@ -43,6 +50,6 @@ The tables are created automatically on first start.
 
 ## Not in this version (possible next steps)
 
-- Location-based local stalls with a nearby head count (rounded to a ~5 km grid)
+- Location-based local stalls
 - Push notifications for thread replies
 - An admin page instead of curl

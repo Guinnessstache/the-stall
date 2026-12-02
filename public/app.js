@@ -30,7 +30,7 @@ const ago = ms => ms < 60e3 ? 'just now' : ms < 3600e3 ? Math.round(ms / 60e3) +
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button, section').forEach(e => e.classList.remove('active'));
   b.classList.add('active'); $('#' + b.dataset.tab).classList.add('active');
-  if (b.dataset.tab === 'stallTab') resize(); else scrollThread();
+  if (b.dataset.tab === 'stallTab') resize(); else if (b.dataset.tab === 'mapTab') openMap(); else scrollThread();
 });
 
 // ---- wall canvas ----
@@ -210,6 +210,71 @@ $('#compose').onsubmit = async e => {
   try { await api('POST', '/api/posts', { body }); $('#msg').value = ''; await loadPosts(); scrollThread(); } catch (err) { toast(err.message); }
 };
 
+// ---- poop map ----
+let map = null, dropLayer = null, myDropIds = new Set(JSON.parse(localStorage.getItem('stall.drops') || '[]'));
+function openMap() {
+  if (typeof L === 'undefined') return toast('Map failed to load — check your connection');
+  if (!map) {
+    map = L.map('map', { zoomControl: false, worldCopyJump: true }).setView([39.5, -98.35], 4);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+    dropLayer = L.layerGroup().addTo(map);
+    let mv; map.on('moveend', () => { countNear(); clearTimeout(mv); mv = setTimeout(() => loadDrops().catch(() => {}), 400); });
+    locate(false);
+  }
+  setTimeout(() => map.invalidateSize(), 50);
+  loadDrops().catch(() => {});
+}
+function getPos() {
+  return new Promise((ok, no) => {
+    if (!navigator.geolocation) return no(new Error('Location not supported on this device'));
+    navigator.geolocation.getCurrentPosition(p => ok([p.coords.latitude, p.coords.longitude]),
+      () => no(new Error('Location permission denied')), { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+  });
+}
+async function locate(loud) {
+  try { const [la, ln] = await getPos(); map.setView([la, ln], 12); countNear(); }
+  catch (e) { if (loud) toast(e.message); }
+}
+let drops = [], dropTotal = 0;
+async function loadDrops() {
+  if (!map) return;
+  const b = map.getBounds().pad(0.25), wrapLng = v => ((v + 540) % 360) - 180;
+  const wide = b.getEast() - b.getWest() >= 360;
+  const q = `s=${b.getSouth()}&n=${b.getNorth()}&w=${wide ? -180 : wrapLng(b.getWest())}&e=${wide ? 180 : wrapLng(b.getEast())}`;
+  const r = await api('GET', '/api/drops?' + q); drops = r.drops; dropTotal = r.total;
+  if (!dropLayer) return;
+  dropLayer.clearLayers();
+  const now = Date.now() + serverSkew;
+  for (const d of drops) {
+    const age = now - new Date(d.created_at), mine = myDropIds.has(d.id);
+    const icon = L.divIcon({ className: '', html: `<div class="poo${mine ? ' mine' : ''}">💩</div>`, iconSize: [30, 30], iconAnchor: [15, 15] });
+    const m = L.marker([d.lat, d.lng], { icon }).addTo(dropLayer);
+    const pop = document.createElement('div');
+    pop.innerHTML = '<b></b><br><small></small>';
+    pop.querySelector('b').textContent = (mine ? 'You' : d.nick) + ' was here';
+    pop.querySelector('small').textContent = new Date(d.created_at).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' · approx. area';
+    m.bindPopup(pop);
+  }
+  countNear();
+}
+function countNear() {
+  if (!map) return;
+  const b = map.getBounds(), n = drops.filter(d => b.contains([d.lat, d.lng])).length;
+  $('#mapStat').textContent = `${n} 💩 in view · ${dropTotal} all-time`;
+}
+$('#findMe').onclick = () => map && locate(true);
+$('#drop').onclick = async () => {
+  if (!map) return toast('Map is still loading');
+  ensureNick();
+  try {
+    const [lat, lng] = await getPos();
+    const d = await api('POST', '/api/drops', { lat, lng });
+    myDropIds.add(d.id); localStorage.setItem('stall.drops', JSON.stringify([...myDropIds].slice(-50)));
+    map.setView([d.lat, d.lng], 13); await loadDrops(); hint('Dropped 💩 (location blurred to ~1 km)');
+  } catch (e) { toast(e.message); }
+};
+
 // ---- occupancy ----
 async function checkin() {
   const s = await api('POST', '/api/checkin');
@@ -225,4 +290,5 @@ setInterval(() => { if (!document.hidden) safe(loadWall)(); }, 5000);
 setInterval(() => { if (!document.hidden) safe(loadPosts)(); }, 5000);
 setInterval(() => { if (!document.hidden) safe(checkin)(); }, 60000);
 setInterval(render, 60000); // keep fades moving
+setInterval(() => { if (!document.hidden && map && $('#mapTab').classList.contains('active')) loadDrops().catch(() => {}); }, 30000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
