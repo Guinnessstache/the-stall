@@ -38,7 +38,7 @@ window.PoopRun = (() => {
   window.addEventListener('resize', () => { if (active) { size(); draw(); } });
 
   function jump() {
-    if (state === 'ready') { ensureNick(); state = 'run'; t0 = performance.now(); }
+    if (state === 'ready') { if (!ensureNick()) return; state = 'run'; t0 = performance.now(); }
     if (state === 'over') { if (performance.now() - overAt < 500) return; reset(); state = 'run'; t0 = performance.now(); }
     if (!p.air) { p.vy = JUMP_V; p.air = true; }
   }

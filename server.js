@@ -49,22 +49,42 @@ async function migrate() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
     CREATE INDEX IF NOT EXISTS scores_best ON scores(best DESC);
     CREATE INDEX IF NOT EXISTS tags_created ON tags(created_at);
+    CREATE TABLE IF NOT EXISTS users (
+      device TEXT PRIMARY KEY, nick TEXT NOT NULL, nick_lower TEXT NOT NULL UNIQUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now());
     CREATE INDEX IF NOT EXISTS posts_created ON posts(created_at);
   `);
+  // One-time backfill: give existing named devices an account (first come, first served on duplicate names).
+  await pool.query(`INSERT INTO users (device, nick, nick_lower)
+    SELECT DISTINCT ON (device) device, nick, lower(nick) FROM (
+      SELECT device, nick, created_at AS ts FROM tags UNION ALL SELECT device, nick, created_at FROM posts
+      UNION ALL SELECT device, nick, created_at FROM drops UNION ALL SELECT device, nick, updated_at FROM scores) x
+    WHERE lower(nick) <> 'anonymous' ORDER BY device, ts DESC
+    ON CONFLICT DO NOTHING`);
 }
 
 const app = express();
 app.use(express.json({ limit: '300kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Anonymous identity: random device id kept in the browser + a nickname.
-function who(req, res) {
+// Identity: a random device id kept in the browser, plus a REQUIRED unique name registered on the server.
+// The name always comes from the users table, never from the client, so it can't be skipped or spoofed.
+function deviceOf(req, res) {
   const device = String(req.get('x-device') || '');
-  let nick = String(req.get('x-nick') || '');
-  try { nick = decodeURIComponent(nick); } catch { nick = ''; }
-  nick = nick.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 20) || 'Anonymous';
   if (!/^[a-zA-Z0-9-]{16,64}$/.test(device)) { res.status(400).json({ error: 'missing device id' }); return null; }
-  return { device, nick };
+  return device;
+}
+async function who(req, res, { requireName = true } = {}) {
+  const device = deviceOf(req, res); if (!device) return null;
+  const { rows: [u] } = await pool.query(`SELECT nick FROM users WHERE device=$1`, [device]);
+  if (!u && requireName) { res.status(401).json({ error: 'Pick a name first', needName: true }); return null; }
+  return { device, nick: u ? u.nick : null };
+}
+function cleanName(raw) {
+  const n = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  if ([...n].length < 2 || [...n].length > 20) return { error: 'Names must be 2–20 characters' };
+  if (/^(anon|anonymous|admin|moderator|mod|the stall)$/i.test(n)) return { error: 'Pick a different name' };
+  return { nick: n };
 }
 const wrap = fn => (req, res) => fn(req, res).catch(e => { console.error(e); res.status(500).json({ error: 'server error' }); });
 
@@ -98,7 +118,7 @@ app.get('/api/wall', wrap(async (req, res) => {
 }));
 
 app.post('/api/tags', wrap(async (req, res) => {
-  const u = who(req, res); if (!u) return;
+  const u = await who(req, res); if (!u) return;
   const strokes = cleanStrokes(req.body && req.body.strokes);
   if (!strokes) return res.status(400).json({ error: 'drawing is empty or too big' });
   const { rows: [{ n }] } = await pool.query(
@@ -110,7 +130,7 @@ app.post('/api/tags', wrap(async (req, res) => {
 }));
 
 app.post('/api/tags/:id/vote', wrap(async (req, res) => {
-  const u = who(req, res); if (!u) return;
+  const u = await who(req, res); if (!u) return;
   const id = parseInt(req.params.id); const value = Math.sign(parseInt(req.body.value) || 0);
   const { rows: [tag] } = await pool.query(`SELECT device FROM tags WHERE id=$1`, [id]);
   if (!tag) return res.status(404).json({ error: 'gone' });
@@ -137,7 +157,7 @@ app.get('/api/posts', wrap(async (req, res) => {
 }));
 
 app.post('/api/posts', wrap(async (req, res) => {
-  const u = who(req, res); if (!u) return;
+  const u = await who(req, res); if (!u) return;
   const body = String((req.body && req.body.body) || '').trim().slice(0, 500);
   if (!body) return res.status(400).json({ error: 'empty' });
   const { rows: [{ n }] } = await pool.query(
@@ -168,7 +188,7 @@ app.get('/api/drops', wrap(async (req, res) => {
   res.json({ total: t.total, drops: rows });
 }));
 app.post('/api/drops', wrap(async (req, res) => {
-  const u = who(req, res); if (!u) return;
+  const u = await who(req, res); if (!u) return;
   const lat = +req.body.lat, lng = +req.body.lng;
   if (!(Math.abs(lat) <= 85 && Math.abs(lng) <= 180)) return res.status(400).json({ error: 'bad location' });
   const { rows: [{ n }] } = await pool.query(`SELECT count(*)::int n FROM drops WHERE device=$1
@@ -183,15 +203,15 @@ app.post('/api/drops', wrap(async (req, res) => {
 // ---- Poop Run high scores (one best score per device) ----
 const MAX_POINTS_PER_SEC = 30;   // the game tops out around 22/s, so this rejects obviously faked scores
 async function leaderboard(device) {
-  const { rows: top } = await pool.query(`SELECT nick, best, device = $1 AS mine FROM scores
-    ORDER BY best DESC, updated_at ASC LIMIT 10`, [device]);
-  const { rows: [me] } = await pool.query(`SELECT best, (SELECT count(*)::int + 1 FROM scores s2 WHERE s2.best > s.best) AS rank
+  const { rows: top } = await pool.query(`SELECT u.nick, s.best, s.device = $1 AS mine
+    FROM scores s JOIN users u USING (device) ORDER BY s.best DESC, s.updated_at ASC LIMIT 10`, [device]);
+  const { rows: [me] } = await pool.query(`SELECT best, (SELECT count(*)::int + 1 FROM scores s2 JOIN users u2 USING (device) WHERE s2.best > s.best) AS rank
     FROM scores s WHERE device = $1`, [device]);
   return { top, me: me || null };
 }
 app.get('/api/scores', wrap(async (req, res) => res.json(await leaderboard(String(req.get('x-device') || '')))));
 app.post('/api/scores', wrap(async (req, res) => {
-  const u = who(req, res); if (!u) return;
+  const u = await who(req, res); if (!u) return;
   const score = Math.floor(+req.body.score), ms = Math.floor(+req.body.ms);
   if (!(score >= 0 && ms > 0 && ms < 3 * 3600e3 && score <= ms / 1000 * MAX_POINTS_PER_SEC + 10))
     return res.status(400).json({ error: 'That score looks fishy' });
@@ -204,7 +224,7 @@ app.post('/api/scores', wrap(async (req, res) => {
 
 // ---- Reports (3 reports from different devices hides an item) ----
 app.post('/api/report/:kind/:id', wrap(async (req, res) => {
-  const u = who(req, res); if (!u) return;
+  const u = await who(req, res, { requireName: false }); if (!u) return;
   const kind = req.params.kind === 'post' ? 'post' : 'tag'; const id = parseInt(req.params.id);
   const table = kind === 'post' ? 'posts' : 'tags';
   const r = await pool.query(`INSERT INTO reports VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [kind, id, u.device]);
@@ -215,7 +235,7 @@ app.post('/api/report/:kind/:id', wrap(async (req, res) => {
 
 // ---- Who's on the stall ----
 app.post('/api/checkin', wrap(async (req, res) => {
-  const u = who(req, res); if (!u) return;
+  const u = await who(req, res, { requireName: false }); if (!u) return;
   await pool.query(`INSERT INTO visits (device) VALUES ($1) ON CONFLICT (device) DO UPDATE SET last_seen=now()`, [u.device]);
   const { rows: [s] } = await pool.query(`SELECT
       count(*) FILTER (WHERE last_seen > now() - interval '5 minutes')::int AS now,
@@ -225,16 +245,29 @@ app.post('/api/checkin', wrap(async (req, res) => {
 
 // ---- Your account (a device id kept in the browser) ----
 // Rename everywhere your name appears.
-app.post('/api/me/name', wrap(async (req, res) => {
-  const u = who(req, res); if (!u) return;
-  if (u.nick === 'Anonymous' && !String(req.get('x-nick') || '').trim()) return res.status(400).json({ error: 'Name required' });
-  for (const t of ['tags', 'posts', 'drops', 'scores'])
-    await pool.query(`UPDATE ${t} SET nick=$1 WHERE device=$2`, [u.nick, u.device]);
+app.get('/api/me', wrap(async (req, res) => {
+  const u = await who(req, res, { requireName: false }); if (!u) return;
   res.json({ nick: u.nick });
+}));
+// Set (first time) or change your name. Names are unique (case-insensitive).
+app.post('/api/me/name', wrap(async (req, res) => {
+  const device = deviceOf(req, res); if (!device) return;
+  const c = cleanName(req.body && req.body.nick);
+  if (c.error) return res.status(400).json({ error: c.error });
+  try {
+    await pool.query(`INSERT INTO users (device, nick, nick_lower) VALUES ($1,$2,lower($2))
+      ON CONFLICT (device) DO UPDATE SET nick=EXCLUDED.nick, nick_lower=EXCLUDED.nick_lower`, [device, c.nick]);
+  } catch (e) {
+    if (e.code === '23505') return res.status(409).json({ error: `"${c.nick}" is taken — try another` });
+    throw e;
+  }
+  for (const t of ['tags', 'posts', 'drops', 'scores'])
+    await pool.query(`UPDATE ${t} SET nick=$1 WHERE device=$2`, [c.nick, device]);
+  res.json({ nick: c.nick });
 }));
 // Permanently delete everything tied to this device.
 app.delete('/api/me', wrap(async (req, res) => {
-  const u = who(req, res); if (!u) return;
+  const u = await who(req, res, { requireName: false }); if (!u) return;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -243,7 +276,7 @@ app.delete('/api/me', wrap(async (req, res) => {
     if (ids.length) await client.query(`UPDATE tags t SET score = (SELECT coalesce(sum(value),0) FROM votes v WHERE v.tag_id=t.id)
       WHERE id = ANY($1)`, [ids]);
     const n = {};
-    for (const t of ['tags', 'posts', 'drops', 'scores', 'visits', 'reports'])
+    for (const t of ['tags', 'posts', 'drops', 'scores', 'visits', 'reports', 'users'])
       n[t] = (await client.query(`DELETE FROM ${t} WHERE device=$1`, [u.device])).rowCount;
     n.votes = voted.length;
     await client.query('COMMIT');

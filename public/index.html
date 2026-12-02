@@ -67,6 +67,13 @@
   #board ol { margin:0; padding-left:28px; } #board li { padding:5px 0; border-bottom:1px solid #3d4349; display:flex; }
   #board li span { flex:1; } #board li b { color:var(--accent); } #board li.me span { color:var(--accent); font-weight:700; }
   #boardMe { color:var(--muted); font-size:13px; margin-top:8px; }
+  #gate { position:fixed; inset:0; background:rgba(15,17,19,.92); display:none; align-items:center; justify-content:center; z-index:30; padding:20px; }
+  #gate.open { display:flex; }
+  #gateBox { background:#24282c; border-radius:16px; padding:22px; width:100%; max-width:380px; text-align:center; display:flex; flex-direction:column; gap:10px; }
+  #gateBox h2 { margin:0; } #gateBox p { margin:0; color:var(--muted); font-size:14px; }
+  #gateBox input { border-radius:8px; border:0; padding:12px; font-size:17px; background:#363b40; color:var(--text); text-align:center; }
+  #gateErr { color:#ff7b6b; font-size:13px; min-height:16px; }
+  #gateBox .tb { padding:12px; font-size:16px; }
   #sheetBg { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:flex-end; justify-content:center; z-index:20; }
   #sheetBg.open { display:flex; }
   #sheet { background:#24282c; width:100%; max-width:480px; border-radius:16px 16px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom));
@@ -133,6 +140,14 @@
   </main>
 </div>
 <div id="toast"></div>
+<div id="gate"><div id="gateBox">
+  <div style="font-size:44px">🚽</div>
+  <h2>Welcome to The Stall</h2>
+  <p>Pick a name. It shows on your drawings, posts, map pins and high scores. You can change it later with ⚙️.</p>
+  <input id="gateInput" maxlength="20" placeholder="Your name" autocomplete="off">
+  <div id="gateErr"></div>
+  <button class="tb primary" id="gateGo">Let's go</button>
+</div></div>
 <div id="sheetBg"><div id="sheet">
   <h3>Your account</h3>
   <p class="sub">You're signed in anonymously on this device — no email or password.</p>

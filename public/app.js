@@ -9,16 +9,23 @@ const SIZES = [5, 12, 26];
 // ---- identity ----
 let device = localStorage.getItem('stall.device');
 if (!device) { device = crypto.randomUUID(); localStorage.setItem('stall.device', device); }
-let nick = localStorage.getItem('stall.nick');
-function ensureNick() {
-  if (nick) return nick;
-  nick = (prompt('Pick a name to sign the wall with:') || '').trim().slice(0, 20) || 'Anonymous';
-  localStorage.setItem('stall.nick', nick); return nick;
+let nick = localStorage.getItem('stall.nick');   // cached; the server's registered name is the source of truth
+// Returns true if this device has a name; otherwise opens the (required) name screen and returns false.
+function ensureNick() { if (nick) return true; openGate(); return false; }
+function openGate() { $('#gate').classList.add('open'); setTimeout(() => $('#gateInput').focus(), 50); }
+async function submitGate() {
+  const n = $('#gateInput').value.trim(); $('#gateErr').textContent = '';
+  try {
+    const r = await api('POST', '/api/me/name', { nick: n });
+    nick = r.nick; localStorage.setItem('stall.nick', nick); $('#gate').classList.remove('open');
+    hint(`Welcome, ${nick}!`); checkin().catch(() => {});
+  } catch (e) { $('#gateErr').textContent = e.message; }
 }
 async function api(method, url, body) {
-  const r = await fetch(url, { method, headers: { 'content-type': 'application/json', 'x-device': device,
-    'x-nick': encodeURIComponent(nick || '') }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(url, { method, headers: { 'content-type': 'application/json', 'x-device': device },
+    body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
+  if (j.needName) { nick = null; localStorage.removeItem('stall.nick'); openGate(); }
   if (!r.ok) throw new Error(j.error || 'Something went wrong');
   return j;
 }
@@ -124,7 +131,7 @@ $('#undo').onclick = () => { draft.pop(); render(); };
 $('#clear').onclick = () => { draft = []; render(); };
 $('#post').onclick = async () => {
   if (!draft.length) return hint('Draw something first');
-  ensureNick();
+  if (!ensureNick()) return;
   try { await api('POST', '/api/tags', { strokes: draft }); draft = []; await loadWall(); hint('Posted to the stall ✍️'); }
   catch (e) { toast(e.message); }
 };
@@ -208,7 +215,7 @@ async function loadPosts() {
 }
 $('#compose').onsubmit = async e => {
   e.preventDefault(); const body = $('#msg').value.trim(); if (!body) return;
-  ensureNick();
+  if (!ensureNick()) return;
   try { await api('POST', '/api/posts', { body }); $('#msg').value = ''; await loadPosts(); scrollThread(); } catch (err) { toast(err.message); }
 };
 
@@ -268,7 +275,7 @@ function countNear() {
 $('#findMe').onclick = () => map && locate(true);
 $('#drop').onclick = async () => {
   if (!map) return toast('Map is still loading');
-  ensureNick();
+  if (!ensureNick()) return;
   try {
     const [lat, lng] = await getPos();
     const d = await api('POST', '/api/drops', { lat, lng });
@@ -292,13 +299,12 @@ sheet.onclick = e => { if (e.target === sheet) sheet.classList.remove('open'); }
 $('#saveName').onclick = async () => {
   const n = $('#nameInput').value.trim().slice(0, 20);
   if (!n) return toast('Pick a name');
-  const prev = nick; nick = n;
   try {
-    await api('POST', '/api/me/name');
+    nick = (await api('POST', '/api/me/name', { nick: n })).nick;
     localStorage.setItem('stall.nick', nick); sheet.classList.remove('open'); hint(`You're now ${nick}`);
     $('#thread').innerHTML = ''; lastPost = 0;
     await Promise.all([loadWall(), loadPosts()]);
-  } catch (e) { nick = prev; toast(e.message); }
+  } catch (e) { toast(e.message); }
 };
 $('#wipe').onclick = async () => {
   if (!confirm('Delete ALL your drawings, votes, posts, map pins and high score? This cannot be undone.')) return;
@@ -309,6 +315,14 @@ $('#wipe').onclick = async () => {
     alert('Your data is gone. Starting fresh!'); location.reload();
   } catch (e) { toast(e.message); }
 };
+
+// ---- name gate ----
+$('#gateGo').onclick = submitGate;
+$('#gateInput').addEventListener('keydown', e => { if (e.key === 'Enter') submitGate(); });
+api('GET', '/api/me').then(r => {
+  if (r.nick) { nick = r.nick; localStorage.setItem('stall.nick', nick); }
+  else { nick = null; localStorage.removeItem('stall.nick'); openGate(); }
+}).catch(() => {});
 
 // ---- boot ----
 resize();
