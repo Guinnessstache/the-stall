@@ -43,6 +43,11 @@ window.PoopRun = (() => {
     if (!p.air) { p.vy = JUMP_V; p.air = true; }
   }
   cv.addEventListener('pointerdown', e => { e.preventDefault(); holding = true; jump(); });
+  // Big thumb button at the bottom of the screen — press = jump, hold = higher jump.
+  const btn = document.getElementById('jumpBtn');
+  btn.addEventListener('pointerdown', e => { e.preventDefault(); btn.setPointerCapture(e.pointerId); btn.classList.add('down'); holding = true; jump(); });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => btn.addEventListener(ev, () => { btn.classList.remove('down'); holding = false; }));
+  btn.addEventListener('contextmenu', e => e.preventDefault());
   window.addEventListener('pointerup', () => holding = false);
   window.addEventListener('keydown', e => {
     if (!active || !(e.code === 'Space' || e.code === 'ArrowUp')) return;

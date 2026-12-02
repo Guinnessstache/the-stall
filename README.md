@@ -24,7 +24,7 @@ You can change all of these numbers at the top of `server.js` (`BASE_LIFE_H`, `H
 
 ## Poop Run (Game tab)
 
-- An endless runner like Chrome's offline dino game. Tap, press Space or press ↑ to jump, and hold for a higher jump.
+- An endless runner like Chrome's offline dino game. Press the big **JUMP** button at the bottom (or tap the game, press Space or press ↑), and hold for a higher jump.
 - Jump over 🧻 and 🪠. After 250 points 🪰 flies show up at head height: stay on the ground to pass under them.
 - The speed ramps from 380 to 950 px/s.
 - Each device keeps its best score on the shared top-10 board, under its nickname. The server rejects any score above 30 points per second of play time (the game's real maximum is about 24/s).
