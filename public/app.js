@@ -7,7 +7,7 @@ const COLORS = ['#1a1a1a', '#6b3e1d', '#c0392b', '#1e5bb8', '#1f8a3b', '#8e44ad'
 const SIZES = [5, 12, 26];
 
 // ---- identity ----
-let device = localStorage.getItem('stall.device');
+let device = localStorage.getItem('stall.device');   // NOTE: acts as the account key — never shown to other users
 if (!device) { device = crypto.randomUUID(); localStorage.setItem('stall.device', device); }
 let nick = localStorage.getItem('stall.nick');   // cached; the server's registered name is the source of truth
 // Returns true if this device has a name; otherwise opens the (required) name screen and returns false.
@@ -315,6 +315,34 @@ $('#wipe').onclick = async () => {
     alert('Your data is gone. Starting fresh!'); location.reload();
   } catch (e) { toast(e.message); }
 };
+
+// ---- recovery codes ----
+async function redeem(code) {
+  const r = await api('POST', '/api/recover', { code });
+  Object.keys(localStorage).filter(k => k.startsWith('stall.')).forEach(k => localStorage.removeItem(k));
+  localStorage.setItem('stall.device', r.device); localStorage.setItem('stall.nick', r.nick);
+  alert(`Welcome back, ${r.nick}!`); location.reload();
+}
+$('#gateHaveCode').onclick = async e => {
+  e.preventDefault();
+  const c = prompt('Enter your recovery code (STALL-XXXX-XXXX-XXXX-XXXX):'); if (!c) return;
+  try { await redeem(c); } catch (err) { $('#gateErr').textContent = err.message; }
+};
+$('#getCode').onclick = async () => {
+  if (!confirm('Make a new recovery code? Any older code you saved will stop working.')) return;
+  try { const r = await api('POST', '/api/me/recovery'); $('#codeText').textContent = r.code; $('#codeBox').classList.add('show'); }
+  catch (e) { toast(e.message); }
+};
+$('#copyCode').onclick = async () => {
+  try { await navigator.clipboard.writeText($('#codeText').textContent); hint('Copied — save it somewhere safe'); }
+  catch { hint('Long-press the code to copy it'); }
+};
+$('#useCode').onclick = async () => {
+  if (!confirm("Switch this device to another account? You'll lose access to the current one unless you've saved its recovery code.")) return;
+  const c = prompt('Enter the recovery code:'); if (!c) return;
+  try { await redeem(c); } catch (e) { toast(e.message); }
+};
+$('#gear').addEventListener('click', () => { $('#codeBox').classList.remove('show'); $('#codeText').textContent = ''; });
 
 // ---- name gate ----
 $('#gateGo').onclick = submitGate;

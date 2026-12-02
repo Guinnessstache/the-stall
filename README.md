@@ -33,6 +33,7 @@ You can change all of these numbers at the top of `server.js` (`BASE_LIFE_H`, `H
 
 - An "account" is a random device ID stored in the browser, plus a **required, unique name** registered on the server. There's no email or password.
 - On first visit, a name screen appears that can't be skipped. Names must be 2–20 characters, unique ignoring capitalization, and not "Anonymous"/"admin". The server rejects drawings, votes, posts, pins and scores from devices with no name, and it always uses the name it has on file, never one the browser sends. Only registered names appear on the leaderboard.
+- **Recovery code** (⚙️ → Get recovery code) looks like `STALL-XXXX-XXXX-XXXX-XXXX` (16 random characters). Only its SHA-256 hash is stored. Redeeming it in another browser (from the name screen or ⚙️) signs that browser into the same account, and multiple devices can share one account. Getting a new code cancels the old one. Each IP gets 10 redeem attempts per 10 minutes.
 - **Change name** updates your name on every drawing, thread post, map pin and leaderboard entry.
 - **Delete my data & start over** (`DELETE /api/me`) permanently deletes the device's drawings, votes, posts, pins, high score, visits and reports. The votes it cast are taken back out of other people's scores. The browser then gets a fresh device ID.
 - Clearing browser storage or switching to a new phone also starts a new account, and the old data stays behind with no way to recover it.

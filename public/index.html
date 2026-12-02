@@ -74,6 +74,9 @@
   #gateBox input { border-radius:8px; border:0; padding:12px; font-size:17px; background:#363b40; color:var(--text); text-align:center; }
   #gateErr { color:#ff7b6b; font-size:13px; min-height:16px; }
   #gateBox .tb { padding:12px; font-size:16px; }
+  a.link { color:var(--muted); font-size:13px; }
+  #codeBox { display:none; gap:8px; align-items:center; background:#1a1d20; border-radius:8px; padding:10px; }
+  #codeBox.show { display:flex; } #codeBox code { flex:1; font-size:16px; letter-spacing:1px; color:var(--accent); word-break:break-all; user-select:all; }
   #sheetBg { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:flex-end; justify-content:center; z-index:20; }
   #sheetBg.open { display:flex; }
   #sheet { background:#24282c; width:100%; max-width:480px; border-radius:16px 16px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom));
@@ -147,13 +150,19 @@
   <input id="gateInput" maxlength="20" placeholder="Your name" autocomplete="off">
   <div id="gateErr"></div>
   <button class="tb primary" id="gateGo">Let's go</button>
+  <a href="#" id="gateHaveCode" class="link">Already have an account? Use a recovery code</a>
 </div></div>
 <div id="sheetBg"><div id="sheet">
   <h3>Your account</h3>
-  <p class="sub">You're signed in anonymously on this device — no email or password.</p>
+  <p class="sub">No email or password: your account lives in this browser. Save a recovery code below to use it on other devices.</p>
   <label>Name<input id="nameInput" maxlength="20" autocomplete="off"></label>
   <button class="tb primary" id="saveName">Save name</button>
   <p class="sub">Changes your name everywhere it shows: drawings, thread, map pins and the leaderboard.</p>
+  <hr>
+  <button class="tb" id="getCode">🔑 Get recovery code</button>
+  <div id="codeBox"><code id="codeText"></code><button class="tb" id="copyCode">Copy</button></div>
+  <p class="sub">Use this code to get back into your account on another phone or computer, or if you clear your browser. Keep it secret: anyone with it can use your account. Getting a new code cancels the old one.</p>
+  <button class="tb" id="useCode">Use a recovery code on this device</button>
   <hr>
   <button class="tb danger" id="wipe">Delete my data &amp; start over</button>
   <p class="sub">Permanently deletes your drawings, votes, thread posts, map pins and high score, then gives you a brand-new account. This can't be undone.</p>

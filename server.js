@@ -2,6 +2,7 @@
 const express = require('express');
 const { Pool } = require('pg');
 const path = require('path');
+const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
@@ -52,6 +53,7 @@ async function migrate() {
     CREATE TABLE IF NOT EXISTS users (
       device TEXT PRIMARY KEY, nick TEXT NOT NULL, nick_lower TEXT NOT NULL UNIQUE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_hash TEXT UNIQUE;
     CREATE INDEX IF NOT EXISTS posts_created ON posts(created_at);
   `);
   // One-time backfill: give existing named devices an account (first come, first served on duplicate names).
@@ -64,6 +66,7 @@ async function migrate() {
 }
 
 const app = express();
+app.set('trust proxy', 1);   // Render sits behind a proxy; needed for req.ip
 app.use(express.json({ limit: '300kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -245,6 +248,38 @@ app.post('/api/checkin', wrap(async (req, res) => {
 
 // ---- Your account (a device id kept in the browser) ----
 // Rename everywhere your name appears.
+// ---- Recovery codes ----
+// A code like STALL-7F3K-Q9XD-M2PA-W8RT (80 random bits). Only its SHA-256 hash is stored.
+// Redeeming it hands the account's device id to the new browser, so both devices share one account.
+const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';   // no 0/O/1/I/L confusion
+function newCode() {
+  const b = crypto.randomBytes(16); let out = '';
+  for (let i = 0; i < 16; i++) out += CODE_ALPHABET[b[i] % CODE_ALPHABET.length];
+  return 'STALL-' + out.match(/.{4}/g).join('-');
+}
+const normCode = c => String(c || '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^STALL/, '')
+  .replace(/O/g, '0').replace(/[IL]/g, '1');
+const hashCode = c => crypto.createHash('sha256').update('stall:' + normCode(c)).digest('hex');
+const attempts = new Map();   // ip -> [timestamps], simple brute-force brake
+function tooMany(ip) {
+  const now = Date.now(), list = (attempts.get(ip) || []).filter(t => now - t < 10 * 60e3);
+  list.push(now); attempts.set(ip, list); return list.length > 10;
+}
+app.post('/api/me/recovery', wrap(async (req, res) => {
+  const u = await who(req, res); if (!u) return;
+  const code = newCode();
+  await pool.query(`UPDATE users SET recovery_hash=$1 WHERE device=$2`, [hashCode(code), u.device]);
+  res.json({ code });
+}));
+app.post('/api/recover', wrap(async (req, res) => {
+  if (tooMany(req.ip)) return res.status(429).json({ error: 'Too many tries — wait 10 minutes' });
+  const n = normCode(req.body && req.body.code);
+  if (n.length !== 16) return res.status(400).json({ error: "That doesn't look like a recovery code" });
+  const { rows: [u] } = await pool.query(`SELECT device, nick FROM users WHERE recovery_hash=$1`, [hashCode(n)]);
+  if (!u) return res.status(404).json({ error: 'Code not found (it may have been replaced by a newer one)' });
+  res.json({ device: u.device, nick: u.nick });
+}));
+
 app.get('/api/me', wrap(async (req, res) => {
   const u = await who(req, res, { requireName: false }); if (!u) return;
   res.json({ nick: u.nick });
